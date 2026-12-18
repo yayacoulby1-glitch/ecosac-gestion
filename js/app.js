@@ -399,7 +399,7 @@ async function enter2(u){
   if (!m) { showAuth('attente'); return; }
   membre = m; hideAuth(); mode = 'db'; setStatus('loc','Chargement de vos données…'); drawUser();
   try { await loadAll(); } catch(e){ setStatus('loc','Erreur de chargement, actualisez la page'); }
-  subscribe(); loadEquipe(); render();
+  subscribe(); loadEquipe(); loadPhoto(); render();
 }
 async function loadAll(){
   const T = {}; COLS.forEach(c => T[c] = []);
@@ -431,8 +431,42 @@ addEventListener('online', () => { lastSync = 0; resync(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) resync(); });
 function setStatus(k, t){ $('#status').innerHTML = `<span class="dot ${k}"></span><span>${esc(t)}</span>`; }
 
+// ---------- Photo de profil ----------
+// Gardée sur l'appareil, et en ligne (une ligne « profils » par compte) quand la base est connectée.
+let photo = '';
+try { photo = localStorage.getItem(LS+'-photo') || ''; } catch(_){}
+function drawPhoto(){
+  const el = $('#avatar'); if (!el) return;
+  el.classList.toggle('has-photo', !!photo);
+  el.querySelector('.av').innerHTML = photo ? `<img src="${esc(photo)}" alt="">` : ico('bag','');
+  $('#photoRm').hidden = !photo;
+}
+function keepPhoto(p){ photo = p; try { p ? localStorage.setItem(LS+'-photo', p) : localStorage.removeItem(LS+'-photo'); } catch(_){} drawPhoto(); }
+async function loadPhoto(){
+  if (mode !== 'db' || !user) return;
+  const { data, error } = await sb.from('records').select('data').eq('collection','profils').eq('id',user.id).maybeSingle();
+  if (!error) keepPhoto(data?.data?.photo || '');
+}
+// Recadre au centre en carré de 256 px (JPEG) pour rester léger.
+function resizePhoto(file){ return new Promise((ok, ko) => {
+  const img = new Image(), u = URL.createObjectURL(file);
+  img.onload = () => { const s = 256, k = Math.min(img.width, img.height), c = document.createElement('canvas'); c.width = c.height = s;
+    c.getContext('2d').drawImage(img, (img.width-k)/2, (img.height-k)/2, k, k, 0, 0, s, s); URL.revokeObjectURL(u); ok(c.toDataURL('image/jpeg', .85)); };
+  img.onerror = () => { URL.revokeObjectURL(u); ko(new Error('image illisible')); };
+  img.src = u;
+}); }
+async function setPhoto(p){
+  keepPhoto(p);
+  if (mode === 'db' && user) {
+    const { error } = await sb.from('records').upsert({collection:'profils', id:user.id, data:{photo:p, maj:new Date().toISOString()}});
+    if (error) { netErr(error); return toast('Photo gardée sur cet appareil seulement'); }
+  }
+  toast(p ? 'Photo de profil enregistrée' : 'Photo retirée');
+}
+
 // ---------- Comptes et équipe ----------
 function drawUser(){
+  drawPhoto();
   const el = $('#who'); if (!el) return;
   if (mode !== 'db' || !user) { el.hidden = true; return; }
   el.hidden = false;
@@ -802,6 +836,7 @@ let tab = 'tableau', per = 'mois', sub = {achats:'conteneurs', charges:'personne
 try { const t = (location.hash||'').slice(1); if (TABS.some(x=>x[0]===t)) tab = t; const p = localStorage.getItem(LS+'-per'); if (p) per = p; } catch(e){}
 const IC = {
   bag:'<path d="M6 7h12l-1 13H7L6 7z"/><path d="M9 7V5a3 3 0 0 1 6 0v2"/>',
+  camera:'<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   grid:'<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
   factory:'<path d="M3 21V10l6 4V10l6 4V6l6-3v18H3z"/><path d="M7 17h2M12 17h2M17 17h1"/>',
   cart:'<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.5 12h11L21 7H6.2"/>',
@@ -1318,6 +1353,8 @@ document.addEventListener('click', async e => {
   if (d.act==='menu') { document.body.classList.toggle('menu'); return; }
   if (d.act==='closemenu') { document.body.classList.remove('menu'); return; }
   if (d.act==='demo-toggle') return demo ? stopDemo() : startDemo();
+  if (d.act==='photo') { $('#photoIn').click(); return; }
+  if (d.act==='photo-rm') return setPhoto('');
   if (d.per) { per = d.per; try { localStorage.setItem(LS+'-per', per); } catch(_){} render(); return; }
   if (d.tab) { e.preventDefault(); tab = d.tab; try { history.replaceState(null,'','#'+tab); } catch(_){ location.hash = tab; } render(); scrollTo({top:0}); return; }
   if (d.go) { tab = d.go; location.hash = tab; render(); return; }
@@ -1359,6 +1396,7 @@ document.addEventListener('change', e => {
   if (e.target.id==='per') { per = e.target.value; try { localStorage.setItem(LS+'-per', per); } catch(_){} render(); }
   if (e.target.dataset.filtre) { filtreCol[e.target.dataset.filtre] = e.target.value; render(); }
   if (e.target.id==='imp' && e.target.files[0]) importJSON(e.target.files[0]);
+  if (e.target.id==='photoIn' && e.target.files[0]) { const f = e.target.files[0]; e.target.value = ''; resizePhoto(f).then(setPhoto, () => toast("Cette image n'a pas pu être lue")); }
 });
 document.addEventListener('submit', e => { if (e.target.id==='frm') { e.preventDefault(); submit(); } if (e.target.id==='authf') { e.preventDefault(); authSubmit(); } });
 document.addEventListener('keydown', e => {
@@ -1374,5 +1412,5 @@ document.addEventListener('keydown', e => { if (e.key==='Escape') { if (form) { 
 document.addEventListener('click', e => { if (e.defaultPrevented) return; const tr = e.target.closest('tr[data-open]'); if (!tr || e.target.closest('button,a,input,select,.actions')) return; openForm(tr.dataset.open, tr.dataset.id); });
 paintIcons();
 
-drawTabs(); boot();
+drawPhoto(); drawTabs(); boot();
 })();
