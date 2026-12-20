@@ -5,20 +5,20 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ECOSAC Gestion</title>
 <meta name="description" content="Gestion de l'usine ECOSAC : achats, production, stock, ventes et prix de revient.">
-<meta name="theme-color" content="#2f7a47">
+<meta name="theme-color" content="#1e4d3a">
 <meta name="robots" content="noindex">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@500;600;700&family=Inter:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Nunito+Sans:opsz,wght@6..12,400;6..12,600;6..12,700;6..12,800&display=swap">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
 <div class="shell">
   <aside class="side" id="side" aria-label="Menu">
-    <div class="brand"><div class="logo" data-ic="bag"></div><div><b>ECOSAC</b><small>Sacs en papier kraft</small></div></div>
+    <div class="brand"><button type="button" class="logo avatar" id="avatar" data-act="photo" aria-label="Changer la photo de profil" title="Changer la photo de profil"><span class="av"></span><span class="cam" data-ic="camera"></span></button><input type="file" id="photoIn" accept="image/*" hidden><div><b>ECOSAC</b><small>Sacs en papier kraft</small></div><button type="button" class="photo-rm" id="photoRm" data-act="photo-rm" hidden>Retirer la photo</button></div>
     <nav class="nav" id="nav"></nav>
     <div class="side-foot"><div class="side-card"><div class="status" id="status"><span class="dot"></span><span>Connexion…</span></div><button data-act="demo-toggle" id="demoBtn">Voir un exemple rempli</button><div class="who" id="who" hidden></div></div></div>
   </aside>
