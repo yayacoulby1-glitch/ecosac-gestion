@@ -76,21 +76,30 @@ const SCHEMAS = {
     fields:[
       {k:'date',label:'Date',type:'date',req:1,def:today},
       {k:'produit',label:'Produit fabriqué',type:'product',req:1},
-      {k:'quantite',label:'Nombre de sacs',type:'number',req:1},
-      {k:'kraft_kg',label:'Papier kraft utilisé (kg)',type:'number',h:'Rempli automatiquement selon le produit, modifiable'},
-      {k:'colle_kg',label:'Colle utilisée (kg)',type:'number',h:'Rempli automatiquement, modifiable'},
+      {k:'poids_rouleau',label:'Poids du rouleau utilisé (kg)',type:'number',full:1,h:'Sert à calculer le nombre de sacs estimé'},
+      {k:'quantite',label:'Nombre de sacs',type:'number',req:1,h:'Sacs réellement comptés'},
+      {k:'sacs_estime',label:'Nombre de sacs estimé',type:'number',ro:1,h:'Calculé à partir du poids du rouleau'},
+      {k:'kraft_kg',label:'Papier kraft utilisé (kg)',type:'number',h:'Papier réellement pesé'},
+      {k:'kraft_estime',label:'Papier kraft utilisé estimé (kg)',type:'number',ro:1,h:'Calculé à partir du nombre de sacs'},
+      {k:'colle_fond_kg',label:'Colle de fond utilisée (kg)',type:'number',h:'Colle réellement pesée'},
+      {k:'colle_fond_estime',label:'Colle de fond estimée (kg)',type:'number',ro:1,h:'Calculée à partir du nombre de sacs'},
+      {k:'colle_lat_kg',label:'Colle latérale utilisée (kg)',type:'number',h:'Colle réellement pesée'},
+      {k:'colle_lat_estime',label:'Colle latérale estimée (kg)',type:'number',ro:1,h:'Calculée à partir du nombre de sacs'},
       {k:'notes',label:'Notes (machine, équipe, chutes…)',type:'textarea',full:1},
     ],
-    auto: (v, changed) => {
-      if (!['produit','quantite'].includes(changed)) return {};
-      const p = prod(v.produit); if (!p) return {};
-      const q = num(v.quantite);
-      return {kraft_kg: +(q*num(p.g_papier)/1000).toFixed(2), colle_kg: +(q*num(p.g_colle)/1000).toFixed(3)};
-    },
-    calc: v => { const m = moyennes(); const c = num(v.kraft_kg)*m.kraft + num(v.colle_kg)*m.colle; const q = num(v.quantite);
-      return [['Coût papier + colle', F(c)],['Par sac (matières seules)', q ? F2(c/q) : '—','t']]; },
-    cols:[['date','Date',fdate],[r=>prodNom(r.produit),'Produit'],['quantite','Sacs',N,'num'],['kraft_kg','Papier',K,'num'],['colle_kg','Colle',K,'num'],['notes','Notes']],
-    sum:['Sacs','Papier','Colle'],
+    auto: v => prodEstimes(v),
+    calc: v => { const m = moyennes(); const u = prodUse(v); const c = u.kraft*m.kraft + u.colle*m.colle; const q = num(v.quantite);
+      const ecart = (l, reel, est) => reel !== null && est ? [[`Écart ${l}`, `${reel-est>=0?'+':''}${nf2.format(reel-est)} kg (${reel-est>=0?'+':''}${nf0.format((reel-est)/est*100)} %)`]] : [];
+      const sEst = num(v.sacs_estime);
+      return [...(q && sEst ? [['Écart sacs', `${q-sEst>=0?'+':''}${N(q-sEst)} (${nf0.format(q/sEst*100)} % de l'estimation)`]] : []),
+        ...ecart('papier', reel(v.kraft_kg), num(v.kraft_estime)), ...ecart('colle de fond', reel(v.colle_fond_kg), num(v.colle_fond_estime)), ...ecart('colle latérale', reel(v.colle_lat_kg), num(v.colle_lat_estime)),
+        ['Coût papier + colle', F(c)],['Par sac (matières seules)', q ? F2(c/q) : '—','t']]; },
+    cols:[['date','Date',fdate],[r=>prodNom(r.produit),'Produit'],['quantite','Sacs',N,'num'],['sacs_estime','Sacs estimés',N,'num'],
+      ['kraft_kg','Papier',K,'num'],['kraft_estime','Papier estimé',K,'num'],
+      ['colle_fond_kg','Colle fond',K,'num'],['colle_fond_estime','Fond estimé',K,'num'],
+      ['colle_lat_kg','Colle lat.',K,'num'],['colle_lat_estime','Lat. estimée',K,'num'],
+      ['notes','Notes']],
+    sum:['Sacs','Sacs estimés','Papier','Papier estimé','Colle fond','Fond estimé','Colle lat.','Lat. estimée'],
   },
   ventes: {
     title:'Vente', plural:'Ventes',
@@ -546,6 +555,30 @@ function conteneurCout(v){
   return {achat, total: achat + num(v.transport) + num(v.douane) + num(v.autres_frais)};
 }
 function jours(a,b){ if(!a||!b) return 0; const d = (new Date(b) - new Date(a))/864e5 + 1; return d>0 ? Math.round(d) : 0; }
+// ---------- Production : valeurs réelles (saisies) et estimées (calculées) ----------
+// Une valeur réelle laissée vide vaut « pas mesurée » : on se sert alors de l'estimation pour le stock et les coûts.
+const reel = x => x === undefined || x === null || String(x).trim() === '' ? null : num(x);
+function prodEstimes(v){
+  const p = prod(v.produit); if (!p) return {sacs_estime:'', kraft_estime:'', colle_fond_estime:'', colle_lat_estime:''};
+  const q = num(v.quantite), kg = num(v.poids_rouleau);
+  const b = kg ? bobineCalc({produit:v.produit, poids_kg:kg}) : null;
+  // Partage de la colle du produit entre latérale et fond, d'après ses dimensions (moitié-moitié si inconnues)
+  const r = calcSac({L:p.largeur, H:p.longueur, S:p.cote, g:p.grammage||40}); const gC = num(p.g_colle);
+  const partL = r && r.gL + r.gF ? r.gL/(r.gL + r.gF) : 0.5;
+  return {sacs_estime: b ? b.sacs : '',
+    kraft_estime: q ? +(q*num(p.g_papier)/1000).toFixed(2) : '',
+    colle_fond_estime: q && gC ? +(q*gC*(1-partL)/1000).toFixed(3) : '',
+    colle_lat_estime: q && gC ? +(q*gC*partL/1000).toFixed(3) : ''};
+}
+// Papier et colle consommés par une ligne de production : le réel s'il est saisi, sinon l'estimation
+function prodUse(r){
+  const e = (k, kEst) => { const x = reel(r[k]); return x !== null ? x : num(r[kEst]); };
+  const kraft = reel(r.kraft_kg) !== null ? num(r.kraft_kg) : num(r.kraft_estime);
+  const fond = e('colle_fond_kg','colle_fond_estime'), lat = e('colle_lat_kg','colle_lat_estime');
+  // Anciennes saisies : une seule « colle utilisée » (colle_kg), gardée tant que fond et latérale ne sont pas pesées
+  const ancienne = reel(r.colle_fond_kg) === null && reel(r.colle_lat_kg) === null && reel(r.colle_kg) !== null;
+  return {kraft, fond, lat, colle: ancienne ? num(r.colle_kg) : fond + lat};
+}
 function moyennes(){
   let kc=0,kk=0,cc=0,ck=0;
   S.conteneurs.forEach(c => { kc += conteneurCout(c).total; kk += num(c.poids_kg); });
@@ -575,8 +608,8 @@ function analyse(a, b){
   const fixes = personnel + elec + autres + fourn + clich;
   const P = {}; let sacs = 0, kraftUse = 0, colleUse = 0;
   S.productions.filter(r => inP(r.date,a,b)).forEach(r => {
-    const p = P[r.produit] ||= {q:0,k:0,c:0,vq:0,ca:0}; p.q += num(r.quantite); p.k += num(r.kraft_kg); p.c += num(r.colle_kg);
-    sacs += num(r.quantite); kraftUse += num(r.kraft_kg); colleUse += num(r.colle_kg);
+    const p = P[r.produit] ||= {q:0,k:0,c:0,vq:0,ca:0}; const u = prodUse(r); p.q += num(r.quantite); p.k += u.kraft; p.c += u.colle;
+    sacs += num(r.quantite); kraftUse += u.kraft; colleUse += u.colle;
   });
   let ca = 0, encaisse = 0, vSacs = 0;
   S.ventes.filter(r => inP(r.date,a,b)).forEach(r => {
@@ -613,7 +646,7 @@ function fournituresStock(){
 }
 const fourniture = n => fournituresStock().find(f => f.nom.toLowerCase() === String(n||'').trim().toLowerCase());
 function stock(){
-  const m = moyennes(); let ku=0, cu=0; S.productions.forEach(r => { ku += num(r.kraft_kg); cu += num(r.colle_kg); });
+  const m = moyennes(); let ku=0, cu=0; S.productions.forEach(r => { const u = prodUse(r); ku += u.kraft; cu += u.colle; });
   const finis = sortedProds().map(p => {
     const fab = S.productions.filter(r => r.produit===p.id).reduce((s,r)=>s+num(r.quantite),0);
     const ven = S.ventes.filter(r => r.produit===p.id).reduce((s,r)=>s+num(r.quantite),0);
@@ -830,7 +863,7 @@ function drawTabs(){
   $('#crumb').innerHTML = g ? `<span>${g[0]}</span><i>/</i><b>${cur[1]}</b>${demo?' <span class="pill warn">Exemple</span>':''}` : '';
 }
 const QUICK = [
-  ['Au quotidien',[['productions','Production du jour','factory','Sacs fabriqués, papier et colle'],['ventes','Vente','cart','Client, sacs, paiement'],['numerique','Impression numérique','print','Sacs imprimés après fabrication'],['sorties','Sortie de fourniture','out','Graisse, encre, cartons utilisés…']]],
+  ['Au quotidien',[['productions','Production du jour','factory','Sacs, papier, colle : réel et estimé'],['ventes','Vente','cart','Client, sacs, paiement'],['numerique','Impression numérique','print','Sacs imprimés après fabrication'],['sorties','Sortie de fourniture','out','Graisse, encre, cartons utilisés…']]],
   ['Achats',[['conteneurs','Conteneur kraft','truck','Bobines, transport, douane'],['bobines','Bobine','roll','Poids, laize, sac prévu'],['colle','Achat de colle','drop','Quantité et prix'],['fournitures','Fourniture','box','Graisse, huile, encre, scotch…'],['cliches','Cliché','stamp','Plaque gravée pour un client']]],
   ['Charges & clients',[['personnel','Paiement du personnel','person','Salarié ou intérimaire'],['electricite',"Facture d'électricité",'bolt','Tous les 2 mois'],['charges','Autre dépense','wallet','Loyer, entretien, livraison…'],['clients','Nouveau client','users','Nom, téléphone, quartier']]]];
 function openQuick(){
@@ -1046,7 +1079,7 @@ function demoData(){
       const dt = iso(new Date(y,mo,day)); const croiss = Math.floor(rnd()*4);
       const runs = [[croiss, 8000+Math.round(rnd()*10000)], [4+Math.floor(rnd()*3), 4000+Math.round(rnd()*3000)]];
       if (day%9===2) runs.push([7+Math.floor(rnd()*2), 600+Math.round(rnd()*900)]);
-      runs.forEach(([pi,q],k) => { const p = D.produits[pi]; D.productions.push({id:`r${m}_${day}_${k}`,date:dt,produit:p.id,quantite:q,kraft_kg:+(q*p.g_papier/1000*(1.03+rnd()*0.04)).toFixed(1),colle_kg:+(q*p.g_colle/1000).toFixed(2)});
+      runs.forEach(([pi,q],k) => { const p = D.produits[pi]; const kE = q*p.g_papier/1000, cE = q*p.g_colle/1000; D.productions.push({id:`r${m}_${day}_${k}`,date:dt,produit:p.id,quantite:q,sacs_estime:Math.round(q*(1.01+rnd()*0.05)),kraft_estime:+kE.toFixed(2),kraft_kg:+(kE*(1.03+rnd()*0.04)).toFixed(1),colle_fond_estime:+(cE*0.55).toFixed(3),colle_fond_kg:+(cE*0.55*(0.97+rnd()*0.08)).toFixed(2),colle_lat_estime:+(cE*0.45).toFixed(3),colle_lat_kg:+(cE*0.45*(0.97+rnd()*0.08)).toFixed(2)});
         const ci = pi>=7 ? (rnd()<.5?5:2) : Math.floor(rnd()*5); const vq = Math.round(q*(0.82+rnd()*0.15)); const tot = vq*p.prix_vente;
         D.ventes.push({id:`v${m}_${day}_${k}`,date:iso(new Date(y,mo,Math.min(last,day+1))),client:'c'+ci,produit:p.id,quantite:vq,prix_unitaire:p.prix_vente,montant_paye:rnd()<.8||m<4?tot:Math.round(tot*0.4),paiement:rnd()<.6?'especes':'mobile'}); });
     }
@@ -1123,7 +1156,7 @@ function vAchats(){
 }
 function vProduction(){
   const col = sub.production; const [a,b] = periode('mois'); const A = analyse(a,b); const T = analyse(null,null);
-  const lead = col==='productions' ? "Notez chaque jour ce que vous fabriquez. Le papier et la colle utilisés sont calculés automatiquement." : "Les sacs déjà fabriqués que vous passez dans l'imprimante numérique. Le coût par sac vient de vos achats d'encre et de consommables marqués « Imprimante numérique » dans Achats › Autres fournitures.";
+  const lead = col==='productions' ? "Notez chaque jour ce que vous fabriquez et ce que vous avez pesé. Les valeurs estimées (sacs, papier, colle de fond et latérale) se calculent toutes seules pour comparer avec le réel." : "Les sacs déjà fabriqués que vous passez dans l'imprimante numérique. Le coût par sac vient de vos achats d'encre et de consommables marqués « Imprimante numérique » dans Achats › Autres fournitures.";
   const needProd = !S.produits.length;
   return `<div class="head"><div><h2>Production</h2><p class="lead">${lead}</p></div><div class="sp"></div><button class="btn primary" data-add="${col}">${ico('plus')}Ajouter</button></div>
   ${subnav('production',[['productions','Fabrication des sacs'],['numerique','Impression numérique']])}
@@ -1193,6 +1226,7 @@ function openForm(col, id, preset){
   if (!id) sc.fields.forEach(f => { if (f.def !== undefined) rec[f.k] = typeof f.def === 'function' ? f.def() : f.def; });
   Object.assign(rec, preset||{});
   if (col==='produits' && !num(rec.prix_lot) && pvSac(rec)) rec.prix_lot = pvLot(rec);
+  if (col==='productions' && rec.produit) Object.assign(rec, prodEstimes(rec));
   if (col==='ventes') { if (rec.prix_lot === undefined && num(rec.prix_unitaire)) rec.prix_lot = +(num(rec.prix_unitaire)*LOT).toFixed(2); if (rec.lots === undefined && num(rec.quantite)) rec.lots = +(num(rec.quantite)/LOT).toFixed(3); }
   form = {col, id, v:rec, manual:new Set(id?['kraft_kg','colle_kg','prix_unitaire'].concat(num(rec.g_papier)?['g_papier']:[], num(rec.g_colle)?['g_colle']:[]):[])};
   drawForm();
@@ -1209,6 +1243,7 @@ function fieldHtml(f, v){
   else if (f.type==='article') { const noms = [...new Set(ARTICLES.concat(S.fournitures.map(x=>String(x.article||'').trim()).filter(Boolean)))].sort((a,b)=>a.localeCompare(b,'fr'));
     input = `<input id="${id}" data-k="${f.k}" list="${id}_l" autocomplete="off" value="${esc(val)}"><datalist id="${id}_l">${noms.map(n=>`<option value="${esc(n)}"></option>`).join('')}</datalist>`; }
   else if (f.type==='textarea') input = `<textarea id="${id}" data-k="${f.k}">${esc(val)}</textarea>`;
+  else if (f.ro) input = `<input id="${id}" data-k="${f.k}" class="ro" type="text" readonly tabindex="-1" placeholder="—" value="${val===''||val==null?'':esc(f.k==='sacs_estime'?N(num(val)):nf2.format(num(val)))}">`;
   else input = `<input id="${id}" data-k="${f.k}" type="${f.type==='number'?'number':f.type}" ${f.type==='number'?'inputmode="decimal" step="any"':''} value="${esc(val)}">`;
   const hidden = f.k==='taux' && (!v.devise || v.devise==='FCFA');
   return `<div class="field ${f.full||f.type==='textarea'?'full':''}" ${hidden?'hidden':''}><label for="${id}">${f.label}${req}</label>${input}${f.h?`<span class="h">${f.h}</span>`:''}</div>`;
@@ -1235,7 +1270,7 @@ function onFormInput(e){
   form.v[k] = e.target.value;
   if (['kraft_kg','colle_kg','prix_unitaire','g_papier','g_colle'].includes(k)) form.manual.add(k);
   const sc = SCHEMAS[form.col];
-  if (sc.auto) { const up = sc.auto(form.v, k); Object.entries(up).forEach(([kk,vv]) => { if (form.manual.has(kk) && k!=='produit') return; form.v[kk] = vv; const el = document.getElementById('f_'+kk); if (el) el.value = vv; }); }
+  if (sc.auto) { const up = sc.auto(form.v, k); Object.entries(up).forEach(([kk,vv]) => { if (form.manual.has(kk) && k!=='produit') return; form.v[kk] = vv; const el = document.getElementById('f_'+kk); if (el) el.value = vv===''||vv==null ? '' : el.readOnly ? (kk==='sacs_estime'?N(num(vv)):nf2.format(num(vv))) : vv; }); }
   if (k==='devise') { const t = document.getElementById('f_taux'); if (t) t.closest('.field').hidden = e.target.value==='FCFA'; }
   drawCalc();
 }
