@@ -9,7 +9,7 @@ numérique, stock, ventes, clients, charges, prix de revient et marges.
 | Fichier | Rôle |
 |---|---|
 | `index.html` | La page de l'application |
-| `css/style.css` | L'apparence (charte terre & kraft : vert, terre cuite, or, crème ; mode sombre, mobile) |
+| `css/style.css` | L'apparence (charte vert forêt & ivoire, touches de laiton ; mode sombre, mobile) |
 | `js/app.js` | Toute la logique : calculs, formulaires, tableau de bord |
 | `js/config.js` | Les deux codes de connexion à Supabase (à remplir) |
 | `js/vendor/` | La bibliothèque Supabase, incluse pour ne dépendre d'aucun autre site |
